@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>口罩佩戴检测</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./vendor/ort/ort.wasm.min.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <h1>口罩佩戴检测</h1>
+      <div class="tools" role="group" aria-label="画面输入">
+        <button id="camera" class="control primary" type="button">启动摄像头</button>
+        <button id="sample" class="control" type="button">验证样图</button>
+        <label class="control upload">本地图片<input id="upload" type="file" accept="image/*"></label>
+      </div>
+    </header>
+
+    <figure class="frame" aria-label="检测画面">
+      <canvas id="preview" aria-label="带人脸检测框的画面" hidden></canvas>
+      <div id="placeholder" class="empty-state">
+        <span class="camera-mark" aria-hidden="true"></span>
+        <p>启动摄像头，或选择图片</p>
+      </div>
+    </figure>
+
+    <section aria-labelledby="result-heading">
+      <div class="result-strip" id="result-strip" data-state="idle">
+        <div class="outcome">
+          <h2 id="result-heading">检测结果</h2>
+          <output id="category" aria-live="off">待检测</output>
+        </div>
+        <dl class="confidence">
+          <dt>置信度</dt><dd id="confidence">—</dd>
+        </dl>
+      </div>
+      <div class="diagnostics">
+        <p id="status" role="status"></p>
+        <details>
+          <summary>人脸框坐标</summary>
+          <p><span id="box">—</span><span class="coordinate-unit"> 像素</span></p>
+        </details>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

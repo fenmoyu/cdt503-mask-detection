@@ -3,6 +3,7 @@
 const SIZE = 320;
 const PIXELS = SIZE * SIZE;
 const MIN_CONFIDENCE = 0.30;
+const MODEL_URL = "./model.onnx?v=cdb526095b6d";
 const LABELS = ["正确佩戴", "未佩戴", "佩戴不规范"];
 const COLORS = ["#9dbc76", "#e18777", "#e8be73"];
 const RESULT_STATES = ["correct", "without", "improper"];
@@ -35,7 +36,7 @@ function modelSession() {
     if (!window.ort) throw new Error("ONNX Runtime Web 加载失败");
     window.ort.env.wasm.numThreads = 1;
     window.ort.env.wasm.wasmPaths = new URL("./vendor/ort/", document.baseURI).href;
-    sessionPromise = window.ort.InferenceSession.create("./model.onnx", { executionProviders: ["wasm"] })
+    sessionPromise = window.ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] })
       .catch((error) => {
         sessionPromise = undefined;
         throw error;

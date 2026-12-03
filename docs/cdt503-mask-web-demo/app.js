@@ -21,26 +21,23 @@ async function prepareWasmThreads() {
     if (navigator.serviceWorker.controller?.scriptURL === script.href) {
       sessionStorage.setItem(flag, "1");
       location.reload();
+      return true;
     }
   } catch {
     // Image and snapshot detection still work without isolation.
   }
 }
 
-await prepareWasmThreads();
+const reloadingForThreads = await prepareWasmThreads();
 
 const byId = id => document.getElementById(id);
 const tabs = [byId("image-tab"), byId("camera-tab"), byId("results-tab")];
 const ui = Object.fromEntries(['detector-panel','results-panel','viewer-title','controls-title','image-controls','camera-controls',
   'preview','empty','empty-title','empty-description','frame-size','stage','video','overlay','upload','sample','camera',
-  'snapshot','live','confidence','cutoff','status','mask-count','nomask-count','nomask-label','average'].map(id => [id, byId(id)]));
+  'snapshot','live','confidence','cutoff','status','model-state','mask-count','nomask-count','average'].map(id => [id, byId(id)]));
 const preview = ui.preview;
 const ctx = preview.getContext("2d");
-const input = document.createElement("canvas");
-const size = 640;
-input.width = input.height = size;
-const raster = input.getContext("2d", { willReadFrequently: true });
-const label = ["No mask", "Mask"];
+const label = ["No proper mask", "Mask"];
 const color = ["#b92f45", "#14796a"];
 let mode = 0;
 let epoch = 0;
@@ -64,8 +61,7 @@ function setStatus(text, error = false) {
   ui.status.classList.toggle("error", error);
 }
 
-function summary(boxes, compact = false) {
-  ui["nomask-label"].textContent = compact ? "No proper mask" : "No mask";
+function summary(boxes) {
   ui["mask-count"].textContent = boxes ? boxes.filter(box => box.cls === 1).length : "—";
   ui["nomask-count"].textContent = boxes ? boxes.filter(box => box.cls === 0).length : "—";
   ui.average.textContent = boxes?.length
@@ -147,26 +143,7 @@ function paint(source, width, height) {
   ui["frame-size"].textContent = width + " × " + height;
 }
 
-function modelInput() {
-  const { width, height } = preview;
-  const scale = Math.min(size / width, size / height);
-  const w = Math.round(width * scale), h = Math.round(height * scale);
-  const left = Math.floor((size - w) / 2), top = Math.floor((size - h) / 2);
-  raster.fillStyle = "#727272";
-  raster.fillRect(0, 0, size, size);
-  raster.drawImage(preview, left, top, w, h);
-  const rgba = raster.getImageData(0, 0, size, size).data;
-  const pixels = size * size;
-  const rgb = new Float32Array(3 * pixels);
-  for (let i = 0; i < pixels; i += 1) {
-    rgb[i] = rgba[4 * i] / 255;
-    rgb[i + pixels] = rgba[4 * i + 1] / 255;
-    rgb[i + 2 * pixels] = rgba[4 * i + 2] / 255;
-  }
-  return { rgb, image: { width, height, left, top, scale } };
-}
-
-function annotate(canvas, boxes, compact) {
+function annotate(canvas, boxes) {
   const context = canvas.getContext("2d");
   if (canvas === ui.overlay) context.clearRect(0, 0, canvas.width, canvas.height);
   const fontSize = Math.max(12, Math.min(24, canvas.width / 35));
@@ -174,8 +151,7 @@ function annotate(canvas, boxes, compact) {
   context.lineWidth = Math.max(2, canvas.width / 320);
   context.textBaseline = "middle";
   for (const box of boxes) {
-    const category = compact && box.cls === 0 ? "No proper mask" : label[box.cls];
-    const text = category + " " + Math.round(box.score * 100) + "%";
+    const text = label[box.cls] + " " + Math.round(box.score * 100) + "%";
     const width = context.measureText(text).width + 12;
     const x = Math.max(0, Math.min(box.x1, canvas.width - width));
     const y = Math.max(0, box.y1 - fontSize - 6);
@@ -227,13 +203,14 @@ function scheduleLiveFrame() {
 
 function startWorker() {
   if (worker) return;
-  worker = new Worker(new URL("./detector-worker.js?v=live4", import.meta.url));
+  ui["model-state"].textContent = "Preparing model…";
+  worker = new Worker(new URL("./detector-worker.js?v=shared5", import.meta.url));
   worker.onmessage = ({ data }) => {
-    if (pending?.id !== data.id) return;
-    if (data.progress !== undefined) {
-      if (pending.epoch === epoch) setStatus(data.progress === 100 ? "Preparing the detector…" : "Downloading the model… " + data.progress + "%");
+    if (data.type === "model") {
+      ui["model-state"].textContent = data.status;
       return;
     }
+    if (pending?.id !== data.id) return;
     const job = pending;
     pending = undefined;
     if (data.error) job.reject(new Error(data.error));
@@ -242,10 +219,12 @@ function startWorker() {
   worker.onerror = () => {
     worker.terminate();
     worker = undefined;
+    ui["model-state"].textContent = "Detector unavailable";
     const job = pending;
     pending = undefined;
     job?.reject(new Error("The browser could not start the detector. Try reloading the page."));
   };
+  worker.postMessage({ type: "preload" });
 }
 
 async function detect(source, width, height, live = false) {
@@ -255,25 +234,23 @@ async function detect(source, width, height, live = false) {
   const began = performance.now();
   let frame;
   try {
-    if (live) {
-      frame = await createImageBitmap(source);
-      if (requested !== epoch) return;
-    } else {
+    if (!live) {
       paint(source, width, height);
       setStatus("Detecting faces…");
     }
-    const input = live ? { frame } : modelInput();
+    frame = await createImageBitmap(live ? source : preview);
+    if (requested !== epoch) return;
     startWorker();
     const result = await new Promise((resolve, reject) => {
       const id = ++taskId;
       pending = { id, epoch: requested, resolve, reject };
-      worker.postMessage({ id, live, threshold: Number(ui.confidence.value), ...input }, [live ? frame : input.rgb.buffer]);
+      worker.postMessage({ type: "detect", id, frame, threshold: Number(ui.confidence.value) }, [frame]);
       frame = undefined;
     });
     if (requested !== epoch) return;
     if (live && (ui.overlay.width !== result.width || ui.overlay.height !== result.height)) showCameraVideo();
-    annotate(live ? ui.overlay : preview, result.boxes, result.compact);
-    summary(result.boxes, result.compact);
+    annotate(live ? ui.overlay : preview, result.boxes);
+    summary(result.boxes);
     if (live) {
       const now = performance.now();
       liveFrames += 1;
@@ -458,3 +435,11 @@ window.addEventListener("pagehide", () => {
   epoch += 1;
   stopCamera();
 });
+
+if (!reloadingForThreads) {
+  try {
+    startWorker();
+  } catch {
+    ui["model-state"].textContent = "Detector unavailable";
+  }
+}

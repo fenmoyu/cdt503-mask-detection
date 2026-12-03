@@ -6,8 +6,8 @@
   <meta name="description" content="Run the CDT503 face mask detector on an image or your webcam, directly in your browser.">
   <meta name="theme-color" content="#f3f6f8">
   <title>Face Mask Detection | CDT503</title>
-  <link rel="stylesheet" href="./styles.css">
-  <script src="./app.js" type="module"></script>
+  <link rel="stylesheet" href="./styles.css?v=live4">
+  <script src="./app.js?v=live4" type="module"></script>
 </head>
 <body>
   <header class="masthead"><div class="wrap masthead-inner">
@@ -34,7 +34,8 @@
             <p class="muted" id="empty-description">Upload, drag and drop, or try the example.</p>
           </div>
           <canvas id="preview" hidden role="img" aria-label="Detection preview"></canvas>
-          <video id="video" muted playsinline hidden></video>
+          <video id="video" muted playsinline hidden aria-label="Live camera video"></video>
+          <canvas id="overlay" hidden aria-hidden="true"></canvas>
         </div>
       </div>
       <aside class="console" aria-label="Detector controls and results">
@@ -60,7 +61,7 @@
           <h2>Detection summary</h2>
           <dl>
             <div><dt><span class="dot paired"></span>Mask</dt><dd id="mask-count">—</dd></div>
-            <div><dt><span class="dot exposed"></span>No mask</dt><dd id="nomask-count">—</dd></div>
+            <div><dt><span class="dot exposed"></span><span id="nomask-label">No mask</span></dt><dd id="nomask-count">—</dd></div>
             <div><dt>Average confidence</dt><dd id="average">—</dd></div>
           </dl>
         </div>
@@ -94,7 +95,7 @@
         </div>
       </section>
     </section>
-    <footer><span>Photos and camera frames are processed on your device.</span><span>YOLOv8x · ONNX Runtime Web</span></footer>
+    <footer><span>Photos and camera frames are processed on your device.</span><span>YOLOv8 · ONNX Runtime Web</span></footer>
   </main>
 </body>
 </html>

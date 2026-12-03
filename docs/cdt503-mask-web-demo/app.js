@@ -1,8 +1,39 @@
+// A scoped service worker supplies isolation headers on static hosts.
+async function prepareWasmThreads() {
+  if (crossOriginIsolated || !navigator.serviceWorker) return;
+  const script = new URL("./threading.js", import.meta.url);
+  const flag = script.pathname + ":reloaded";
+  try {
+    if (sessionStorage.getItem(flag)) return;
+    await navigator.serviceWorker.register(script);
+    if (navigator.serviceWorker.controller?.scriptURL !== script.href) {
+      await new Promise(resolve => {
+        const finish = () => {
+          clearTimeout(timeout);
+          navigator.serviceWorker.removeEventListener("controllerchange", finish);
+          resolve();
+        };
+        const timeout = setTimeout(finish, 1800);
+        navigator.serviceWorker.addEventListener("controllerchange", finish);
+        if (navigator.serviceWorker.controller) finish();
+      });
+    }
+    if (navigator.serviceWorker.controller?.scriptURL === script.href) {
+      sessionStorage.setItem(flag, "1");
+      location.reload();
+    }
+  } catch {
+    // Image and snapshot detection still work without isolation.
+  }
+}
+
+await prepareWasmThreads();
+
 const byId = id => document.getElementById(id);
 const tabs = [byId("image-tab"), byId("camera-tab"), byId("results-tab")];
 const ui = Object.fromEntries(['detector-panel','results-panel','viewer-title','controls-title','image-controls','camera-controls',
-  'preview','empty','empty-title','empty-description','frame-size','stage','video','upload','sample','camera',
-  'snapshot','live','confidence','cutoff','status','mask-count','nomask-count','average'].map(id => [id, byId(id)]));
+  'preview','empty','empty-title','empty-description','frame-size','stage','video','overlay','upload','sample','camera',
+  'snapshot','live','confidence','cutoff','status','mask-count','nomask-count','nomask-label','average'].map(id => [id, byId(id)]));
 const preview = ui.preview;
 const ctx = preview.getContext("2d");
 const input = document.createElement("canvas");
@@ -16,7 +47,11 @@ let epoch = 0;
 let bitmap;
 let stream;
 let cameraPending = false;
-let heldFrame = false;
+let snapshotQueued = false;
+let videoFrame;
+let liveTiming = 0;
+let liveFrames = 0;
+let nextLiveStatus = 0;
 let running = false;
 let queued = false;
 let taskId = 0;
@@ -29,7 +64,8 @@ function setStatus(text, error = false) {
   ui.status.classList.toggle("error", error);
 }
 
-function summary(boxes) {
+function summary(boxes, compact = false) {
+  ui["nomask-label"].textContent = compact ? "No proper mask" : "No mask";
   ui["mask-count"].textContent = boxes ? boxes.filter(box => box.cls === 1).length : "—";
   ui["nomask-count"].textContent = boxes ? boxes.filter(box => box.cls === 0).length : "—";
   ui.average.textContent = boxes?.length
@@ -38,7 +74,7 @@ function summary(boxes) {
 }
 
 function clearFrame() {
-  preview.hidden = true;
+  preview.hidden = ui.video.hidden = ui.overlay.hidden = true;
   ui.empty.hidden = false;
   ui["frame-size"].textContent = "";
   summary(null);
@@ -57,7 +93,8 @@ function stopCamera() {
   ui.camera.textContent = "Start camera";
   ui.snapshot.disabled = ui.live.disabled = true;
   ui.live.checked = false;
-  heldFrame = false;
+  cancelLiveFrame();
+  snapshotQueued = false;
 }
 
 function switchTab(index, focus = false) {
@@ -105,6 +142,7 @@ function paint(source, width, height) {
   if (preview.height !== h) preview.height = h;
   ctx.drawImage(source, 0, 0, w, h);
   preview.hidden = false;
+  ui.video.hidden = ui.overlay.hidden = true;
   ui.empty.hidden = true;
   ui["frame-size"].textContent = width + " × " + height;
 }
@@ -128,28 +166,68 @@ function modelInput() {
   return { rgb, image: { width, height, left, top, scale } };
 }
 
-function annotate(boxes) {
-  const fontSize = Math.max(12, Math.min(24, preview.width / 35));
-  ctx.font = "600 " + fontSize + "px system-ui, sans-serif";
-  ctx.lineWidth = Math.max(2, preview.width / 320);
-  ctx.textBaseline = "middle";
+function annotate(canvas, boxes, compact) {
+  const context = canvas.getContext("2d");
+  if (canvas === ui.overlay) context.clearRect(0, 0, canvas.width, canvas.height);
+  const fontSize = Math.max(12, Math.min(24, canvas.width / 35));
+  context.font = "600 " + fontSize + "px system-ui, sans-serif";
+  context.lineWidth = Math.max(2, canvas.width / 320);
+  context.textBaseline = "middle";
   for (const box of boxes) {
-    const text = label[box.cls] + " " + Math.round(box.score * 100) + "%";
-    const width = ctx.measureText(text).width + 12;
-    const x = Math.max(0, Math.min(box.x1, preview.width - width));
+    const category = compact && box.cls === 0 ? "No proper mask" : label[box.cls];
+    const text = category + " " + Math.round(box.score * 100) + "%";
+    const width = context.measureText(text).width + 12;
+    const x = Math.max(0, Math.min(box.x1, canvas.width - width));
     const y = Math.max(0, box.y1 - fontSize - 6);
-    ctx.strokeStyle = color[box.cls];
-    ctx.fillStyle = color[box.cls];
-    ctx.strokeRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
-    ctx.fillRect(x, y, width, fontSize + 6);
-    ctx.fillStyle = "#fff";
-    ctx.fillText(text, x + 6, y + (fontSize + 6) / 2);
+    context.strokeStyle = color[box.cls];
+    context.fillStyle = color[box.cls];
+    context.strokeRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
+    context.fillRect(x, y, width, fontSize + 6);
+    context.fillStyle = "#fff";
+    context.fillText(text, x + 6, y + (fontSize + 6) / 2);
+  }
+}
+
+function showCameraVideo() {
+  preview.hidden = ui.empty.hidden = true;
+  ui.video.hidden = false;
+  ui.overlay.hidden = !ui.live.checked;
+  ui.overlay.width = ui.video.videoWidth;
+  ui.overlay.height = ui.video.videoHeight;
+  ui["frame-size"].textContent = ui.video.videoWidth + " × " + ui.video.videoHeight;
+}
+
+function cancelLiveFrame() {
+  if (!videoFrame) return;
+  videoFrame.cancel(videoFrame.id);
+  videoFrame = undefined;
+}
+
+function scheduleLiveFrame() {
+  if (videoFrame || running || !stream || mode !== 1 || !ui.live.checked) return;
+
+  const step = () => {
+    videoFrame = undefined;
+    if (running || !stream || mode !== 1 || !ui.live.checked) return;
+    const { currentTime, readyState, videoWidth, videoHeight } = ui.video;
+    if (readyState < 2 || currentTime === lastVideoTime) {
+      scheduleLiveFrame();
+      return;
+    }
+    lastVideoTime = currentTime;
+    void detect(ui.video, videoWidth, videoHeight, true);
+  };
+
+  if (ui.video.requestVideoFrameCallback) {
+    videoFrame = { id: ui.video.requestVideoFrameCallback(step), cancel: id => ui.video.cancelVideoFrameCallback(id) };
+  } else {
+    videoFrame = { id: requestAnimationFrame(step), cancel: cancelAnimationFrame };
   }
 }
 
 function startWorker() {
   if (worker) return;
-  worker = new Worker(new URL("./detector-worker.js", import.meta.url));
+  worker = new Worker(new URL("./detector-worker.js?v=live4", import.meta.url));
   worker.onmessage = ({ data }) => {
     if (pending?.id !== data.id) return;
     if (data.progress !== undefined) {
@@ -159,7 +237,7 @@ function startWorker() {
     const job = pending;
     pending = undefined;
     if (data.error) job.reject(new Error(data.error));
-    else job.resolve(data.boxes);
+    else job.resolve(data);
   };
   worker.onerror = () => {
     worker.terminate();
@@ -170,34 +248,68 @@ function startWorker() {
   };
 }
 
-async function detect(source, width, height) {
+async function detect(source, width, height, live = false) {
   if (running || !width || !height) return;
   running = true;
   const requested = epoch;
-  paint(source, width, height);
-  const { rgb, image } = modelInput();
-  if (mode === 0 || !ui.live.checked) setStatus("Detecting faces…");
+  const began = performance.now();
+  let frame;
   try {
+    if (live) {
+      frame = await createImageBitmap(source);
+      if (requested !== epoch) return;
+    } else {
+      paint(source, width, height);
+      setStatus("Detecting faces…");
+    }
+    const input = live ? { frame } : modelInput();
     startWorker();
-    const boxes = await new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       const id = ++taskId;
       pending = { id, epoch: requested, resolve, reject };
-      worker.postMessage({ id, rgb, threshold: Number(ui.confidence.value), image }, [rgb.buffer]);
+      worker.postMessage({ id, live, threshold: Number(ui.confidence.value), ...input }, [live ? frame : input.rgb.buffer]);
+      frame = undefined;
     });
     if (requested !== epoch) return;
-    annotate(boxes);
-    summary(boxes);
-    setStatus(boxes.length ? "Detection complete." : "No faces detected at this threshold.");
+    if (live && (ui.overlay.width !== result.width || ui.overlay.height !== result.height)) showCameraVideo();
+    annotate(live ? ui.overlay : preview, result.boxes, result.compact);
+    summary(result.boxes, result.compact);
+    if (live) {
+      const now = performance.now();
+      liveFrames += 1;
+      if (liveFrames === 1) {
+        setStatus("Live detection · " + result.engine);
+      } else {
+        const span = now - began;
+        liveTiming = liveTiming ? liveTiming * 0.8 + span * 0.2 : span;
+        if (now >= nextLiveStatus) {
+          setStatus("Live detection · " + result.engine + " · " + (1000 / liveTiming).toFixed(1) + " detections/s");
+          nextLiveStatus = now + 1100;
+        }
+      }
+    } else {
+      setStatus(result.boxes.length ? "Detection complete." : "No faces detected at this threshold.");
+    }
   } catch (error) {
     if (requested === epoch) {
-      ui.live.checked = false;
+      if (live) {
+        ui.live.checked = false;
+        showCameraVideo();
+        summary(null);
+      }
       setStatus(error.message, true);
     }
   } finally {
+    frame?.close();
     running = false;
     if (queued && mode === 0 && bitmap) {
       queued = false;
-      detect(bitmap, bitmap.width, bitmap.height);
+      void detect(bitmap, bitmap.width, bitmap.height);
+    } else if (snapshotQueued && mode === 1 && stream) {
+      snapshotQueued = false;
+      void detect(ui.video, ui.video.videoWidth, ui.video.videoHeight);
+    } else {
+      scheduleLiveFrame();
     }
   }
 }
@@ -304,23 +416,8 @@ ui.camera.addEventListener("click", async () => {
     if (requested !== epoch) return;
     ui.camera.textContent = "Stop camera";
     ui.snapshot.disabled = ui.live.disabled = false;
-    lastVideoTime = -1;
+    showCameraVideo();
     setStatus("Camera ready. Detect a snapshot or enable live detection.");
-    const frame = () => {
-      if (!stream || mode !== 1 || requested !== epoch) return;
-      const { videoWidth, videoHeight, currentTime, readyState } = ui.video;
-      if (readyState >= 2 && currentTime !== lastVideoTime) {
-        if (ui.live.checked && !running) {
-          lastVideoTime = currentTime;
-          detect(ui.video, videoWidth, videoHeight);
-        } else if (!heldFrame && !running && !ui.live.checked) {
-          lastVideoTime = currentTime;
-          paint(ui.video, videoWidth, videoHeight);
-        }
-      }
-      requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
   } catch (error) {
     if (requested !== epoch) return;
     stopCamera();
@@ -328,19 +425,35 @@ ui.camera.addEventListener("click", async () => {
   }
 });
 ui.snapshot.addEventListener("click", () => {
-  if (!stream || running) return;
+  if (!stream) return;
+  epoch += 1;
   ui.live.checked = false;
-  heldFrame = true;
-  detect(ui.video, ui.video.videoWidth, ui.video.videoHeight);
-});
-ui.live.addEventListener("change", () => {
-  heldFrame = true;
-  if (ui.live.checked && ui.confidence.value === "0.25") {
-    ui.confidence.value = "0.45";
-    ui.cutoff.value = "45%";
+  cancelLiveFrame();
+  if (running) {
+    snapshotQueued = true;
+    setStatus("Preparing snapshot…");
+  } else {
+    void detect(ui.video, ui.video.videoWidth, ui.video.videoHeight);
   }
-  lastVideoTime = -1;
 });
+
+ui.live.addEventListener("change", () => {
+  if (!stream) return;
+  epoch += 1;
+  snapshotQueued = false;
+  cancelLiveFrame();
+  showCameraVideo();
+  summary(null);
+  if (ui.live.checked) {
+    liveTiming = liveFrames = nextLiveStatus = 0;
+    lastVideoTime = -1;
+    setStatus("Starting live detection…");
+    scheduleLiveFrame();
+  } else {
+    setStatus("Camera ready. Detect a snapshot or enable live detection.");
+  }
+});
+
 window.addEventListener("pagehide", () => {
   epoch += 1;
   stopCamera();

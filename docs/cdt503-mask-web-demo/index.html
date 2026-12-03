@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run the CDT503 face mask detector on an image or your webcam, directly in your browser.">
+  <meta name="theme-color" content="#f3f6f8">
+  <title>Face Mask Detection | CDT503</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="masthead"><div class="wrap masthead-inner">
+    <a href="./" class="wordmark"><span class="project-mark" aria-hidden="true"></span> CDT503 <span class="wordmark-note">Final Group Project</span></a>
+    <span class="runtime">Browser inference</span>
+  </div></header>
+  <main class="wrap">
+    <div class="intro">
+      <h1>Face Mask Detection</h1>
+      <p>Detect masks in a photo or from your camera using the project's trained YOLOv8x model.</p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Demo mode">
+      <button id="image-tab" role="tab" type="button" aria-selected="true" aria-controls="detector-panel">Image detection</button>
+      <button id="camera-tab" role="tab" type="button" aria-selected="false" aria-controls="detector-panel" tabindex="-1">Webcam</button>
+      <button id="results-tab" role="tab" type="button" aria-selected="false" aria-controls="results-panel" tabindex="-1">Results</button>
+    </div>
+    <section id="detector-panel" class="workspace" role="tabpanel" aria-labelledby="image-tab">
+      <div class="viewer">
+        <div class="viewer-head"><h2 id="viewer-title">Image preview</h2><span id="frame-size"></span></div>
+        <div class="stage" id="stage">
+          <div id="empty" class="empty">
+            <span class="target" aria-hidden="true"></span>
+            <p id="empty-title">Choose an image to get started</p>
+            <p class="muted" id="empty-description">Upload, drag and drop, or try the example.</p>
+          </div>
+          <canvas id="preview" hidden role="img" aria-label="Detection preview"></canvas>
+          <video id="video" muted playsinline hidden></video>
+        </div>
+      </div>
+      <aside class="console" aria-label="Detector controls and results">
+        <div class="control-body">
+          <h2 id="controls-title">Image controls</h2>
+          <div id="image-controls" class="controls">
+            <label for="upload" class="btn primary" tabindex="0">Choose image</label>
+            <input type="file" id="upload" class="sr-only" accept="image/*" tabindex="-1">
+            <button type="button" class="btn" id="sample">Try sample</button>
+          </div>
+          <div id="camera-controls" class="controls" hidden>
+            <button type="button" class="btn primary" id="camera">Start camera</button>
+            <button type="button" class="btn" id="snapshot" disabled>Detect snapshot</button>
+            <label class="toggle"><input type="checkbox" id="live" disabled> Live detection</label>
+          </div>
+          <div class="slider-block">
+            <div class="slider-label"><label for="confidence">Confidence threshold</label><output id="cutoff" for="confidence">25%</output></div>
+            <input id="confidence" type="range" min="0.05" max="0.90" value="0.25" step="0.05">
+          </div>
+          <p class="status" id="status" role="status" aria-live="polite">Choose an image or try the sample.</p>
+        </div>
+        <div class="summary">
+          <h2>Detection summary</h2>
+          <dl>
+            <div><dt><span class="dot paired"></span>Mask</dt><dd id="mask-count">—</dd></div>
+            <div><dt><span class="dot exposed"></span>No mask</dt><dd id="nomask-count">—</dd></div>
+            <div><dt>Average confidence</dt><dd id="average">—</dd></div>
+          </dl>
+        </div>
+      </aside>
+    </section>
+    <section id="results-panel" class="results" role="tabpanel" aria-labelledby="results-tab" hidden>
+      <div class="result-grid">
+        <section class="sheet">
+          <h2>Model comparison</h2>
+          <p class="muted">Recorded evaluation results from the project archive.</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th scope="col">Model</th><th scope="col">mAP50</th><th scope="col">mAP50–95</th></tr></thead>
+            <tbody><tr><th scope="row">YOLOv8n</th><td>0.8644</td><td>0.5204</td></tr>
+              <tr><th scope="row">YOLOv8m</th><td>0.8688</td><td>0.5361</td></tr>
+              <tr class="current"><th scope="row">YOLOv8x <span>Demo model</span></th><td>0.8784</td><td>0.5357</td></tr></tbody>
+          </table></div>
+          <img src="./ablation.png" alt="Comparison chart for the three evaluated YOLOv8 models" loading="lazy">
+        </section>
+        <section class="sheet">
+          <h2>Training curves</h2>
+          <p class="muted">YOLOv8m run supplied in the archive.</p>
+          <img src="./training.png" alt="Training and validation losses and detection metrics by epoch" loading="lazy">
+        </section>
+      </div>
+      <section class="sheet">
+        <h2>Sample detections</h2>
+        <div class="gallery">
+          <img src="./demo-1.jpg" alt="Annotated sample showing mask and no-mask detections" loading="lazy">
+          <img src="./demo-2.jpg" alt="Annotated sample with face detection boxes" loading="lazy">
+          <img src="./demo-3.jpg" alt="Annotated sample with multiple face detections" loading="lazy">
+        </div>
+      </section>
+    </section>
+    <footer><span>Photos and camera frames are processed on your device.</span><span>YOLOv8x · ONNX Runtime Web</span></footer>
+  </main>
+</body>
+</html>
